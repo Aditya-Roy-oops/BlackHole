@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Photorealistic Black Hole</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #000;
+            overflow: hidden;
+        }
+        #canvas-container { width: 100vw; height: 100vh; }
+        #ui {
+            position: absolute;
+            bottom: 30px;
+            left: 30px;
+            color: rgba(255, 180, 100, 0.8);
+            font-family: 'Courier New', Courier, monospace;
+            font-size: 12px;
+            pointer-events: none;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+        }
+        #loader {
+            position: absolute;
+            top: 50%; left: 50%;
+            transform: translate(-50%, -50%);
+            color: #fff;
+            font-family: sans-serif;
+            font-weight: 300;
+            letter-spacing: 10px;
+            opacity: 1;
+            transition: opacity 0.5s ease-out;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+    <div id="loader">INITIALIZING...</div>
+    <div id="canvas-container"></div>
+    <div id="ui">
+        Interaction: Drag to Orbit<br>
+        Renderer: Seamless Volumetric<br>
+        Style: Cinematic (Interstellar)
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+    <script>
+        const vertexShader = `
+            varying vec2 vUv;
+            void main() {
+                vUv = uv;
+                gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }
+        `;
+
+        const fragmentShader = `
+            precision highp float;
+
+            uniform float iTime;
+            uniform vec2 iResolution;
+            uniform vec3 iCameraPos;
+            uniform vec3 iCameraDir;
+            uniform vec3 iCameraUp;
+            uniform vec3 iCameraRight;
+
+            varying vec2 vUv;
+
+            // --- UTILS ---
+            float hash(float n) { return fract(sin(n) * 43758.5453123); }
+            
+            // 3D Noise function
+            float noise(vec3 x) {
+                vec3 p = floor(x);
+                vec3 f = fract(x);
+                f = f * f * (3.0 - 2.0 * f);
+                float n = p.x + p.y * 57.0 + 113.0 * p.z;
+                return mix(mix(mix(hash(n + 0.0), hash(n + 1.0), f.x),
+                               mix(hash(n + 57.0), hash(n + 58.0), f.x), f.y),
+                           mix(mix(hash(n + 113.0), hash(n + 114.0), f.x),
+                               mix(hash(n + 170.0), hash(n + 171.0), f.x), f.y), f.z);
+            }
+
+            // Optimized FBM
+            float fbm(vec3 p) {
+                float f = 0.0;
+                f += 0.500 * noise(p); p *= 2.02;
+                f += 0.250 * noise(p); p *= 2.03;
+                f += 0.125 * noise(p); 
+                return f;
+            }
+            
+            // Rotation Matrix
+            mat2 rot2D(float angle) {
+                float s = sin(angle);
+                float c = cos(angle);
+                return mat2(c, -s, s, c);
+            }
+
+            // Temperature to RGB
+            vec3 blackbody(float Temp) {
+                vec3 col = vec3(255.0);
+                col.x = 56100000. * pow(Temp,(-3. / 2.)) + 148.;
+                col.y = 100.04 * log(Temp) - 623.6;
+                col.z = 194.18 * log(Temp) - 1448.6;
+                col = clamp(col, 0.0, 255.0)/255.0;
+                if (Temp < 1000.0) col *= Temp/1000.0;
+                return col;
+            }
+
+            // --- SCENE CONFIG ---
+            const float BH_RADIUS = 1.0;
+            const float DISK_INNER = 2.2; 
+            const float DISK_OUTER = 8.0;
+            const float DISK_HEIGHT = 0.08;
+
+            void main() {
+                vec2 uv = vUv * 2.0 - 1.0;
+                uv.x *= iResolution.x / iResolution.y;
+
+                vec3 ro = iCameraPos;
+                vec3 rd = normalize(uv.x * iCameraRight + uv.y * iCameraUp + 1.8 * iCameraDir);
+
+                vec3 col = vec3(0.0);
+                vec3 p = ro;
+                vec3 dir = rd;
+                
+                float accumDensity = 0.0;
+                vec3 accumColor = vec3(0.0);
+                
+                // Reduced max steps slightly for better performance
+                const int MAX_STEPS = 90; 
+                float stepSize = 0.1;
+                float t = 0.0;
+
+                for(int i=0; i<MAX_STEPS; i++) {
+                    float r = length(p);
+                    
+                    // Physics: Gravitational Bending (1/r^2 approximation)
+                    float gravity = 0.2 / (r * r + 0.1);
+                    vec3 toCenter = normalize(-p);
+                    dir = normalize(dir + toCenter * gravity * stepSize);
+                    
+                    // Event Horizon (Black Sphere)
+                    if(r < BH_RADIUS) {
+                        accumColor += vec3(0.0); 
+                        accumDensity = 1.0;
+                        break;
+                    }
+
+                    // Accretion Disk Logic
+                    float distToPlane = abs(p.y);
+                    
+                    // Optimization: Only calculate expensive noise if we are close to the disk plane
+                    if(distToPlane < DISK_HEIGHT * 1.5 && r > DISK_INNER && r < DISK_OUTER) {
+                        
+                        // SEAM FIX:
+                        // Instead of using angles which wrap from 360->0 and cause a line/seam,
+                        // We rotate the position vector itself in 3D space.
+                        // This ensures the noise is perfectly continuous.
+                        
+                        float speed = 8.0 / sqrt(r); // Increased speed
+                        float rotAngle = iTime * speed * 0.4; // Faster base speed
+                        
+                        vec2 rotatedXZ = rot2D(rotAngle) * p.xz;
+                        vec3 noisePos = vec3(rotatedXZ.x * 2.0, rotatedXZ.y * 2.0, p.y * 12.0);
+                        
+                        // Add spiral distortion
+                        float spiral = length(p.xz) - iTime * 2.0;
+                        noisePos.xy += spiral;
+
+                        float gas = fbm(noisePos);
+                        gas = smoothstep(0.35, 0.8, gas); 
+                        
+                        // Ring Structure
+                        float structure = smoothstep(DISK_INNER, DISK_INNER+0.4, r) * smoothstep(DISK_OUTER, DISK_OUTER-1.5, r);
+                        float gap = 1.0 - smoothstep(3.5, 3.8, r) * smoothstep(4.2, 3.8, r) * 0.9;
+                        float vert = smoothstep(DISK_HEIGHT, 0.0, distToPlane);
+                        
+                        float density = gas * structure * gap * vert;
+                        
+                        if(density > 0.01) {
+                            // Doppler Beaming
+                            vec3 vel = normalize(vec3(-p.z, 0.0, p.x));
+                            float doppler = dot(vel, dir);
+                            float beaming = pow(1.0 + doppler * 0.55, 3.5); 
+                            
+                            // Temperature Gradient (Gold/Orange)
+                            float temp = mix(7000.0, 1200.0, (r - DISK_INNER)/(DISK_OUTER - DISK_INNER));
+                            temp *= (1.0 + doppler * 0.2);
+                            
+                            vec3 emit = blackbody(temp);
+                            emit *= vec3(1.2, 0.9, 0.6); // Saturation boost
+                            
+                            float alpha = density * 0.4 * stepSize; 
+                            accumColor += emit * beaming * alpha * (1.0 - accumDensity);
+                            accumDensity += alpha;
+                        }
+                    }
+                    
+                    if(accumDensity >= 0.99) break;
+
+                    // Adaptive Step Size
+                    float dHole = r - BH_RADIUS;
+                    float dPlane = max(0.0, distToPlane - DISK_HEIGHT);
+                    float minD = min(dHole, dPlane);
+                    
+                    stepSize = max(0.05, minD * 0.4); 
+                    
+                    p += dir * stepSize;
+                    t += stepSize;
+                    
+                    if(t > 25.0) break; 
+                }
+                
+                // Background Stars
+                if(accumDensity < 1.0) {
+                    vec3 starDir = dir; 
+                    // Very sparse, high quality stars
+                    float stars = pow(hash(dot(starDir, vec3(12.9898,78.233, 45.543))), 3500.0) * 30.0;
+                    stars = clamp(stars, 0.0, 1.0); 
+                    accumColor += vec3(stars) * (1.0 - accumDensity);
+                }
+                
+                // Post Processing
+                vec3 finalCol = accumColor;
+                
+                finalCol = finalCol / (finalCol + vec3(1.0)); 
+                finalCol = pow(finalCol, vec3(1.0/2.2));
+                
+                float brightness = dot(finalCol, vec3(0.33));
+                finalCol += vec3(1.0, 0.6, 0.2) * brightness * 0.25;
+
+                float grain = hash(vUv.x * iTime + vUv.y * 50.0) * 0.03; // Reduced grain slightly
+                finalCol += vec3(grain);
+
+                gl_FragColor = vec4(finalCol, 1.0);
+            }
+        `;
+
+        function init() {
+            const container = document.getElementById('canvas-container');
+            const scene = new THREE.Scene();
+            const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+            
+            const renderer = new THREE.WebGLRenderer({ 
+                antialias: false,
+                powerPreference: "high-performance",
+                stencil: false,
+                depth: false
+            });
+            
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            // Fix performance on high-DPI screens by capping pixel ratio
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5)); 
+            container.appendChild(renderer.domElement);
+
+            const material = new THREE.ShaderMaterial({
+                uniforms: {
+                    iTime: { value: 0 },
+                    iResolution: { value: new THREE.Vector2(window.innerWidth, window.innerHeight) },
+                    iCameraPos: { value: new THREE.Vector3() },
+                    iCameraDir: { value: new THREE.Vector3() },
+                    iCameraUp: { value: new THREE.Vector3() },
+                    iCameraRight: { value: new THREE.Vector3() }
+                },
+                vertexShader: vertexShader,
+                fragmentShader: fragmentShader,
+                depthWrite: false,
+                depthTest: false
+            });
+
+            scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material));
+
+            // Camera State
+            let camAngle = { theta: 2.5, phi: 1.4 }; 
+            let r = 12.0;
+            let isDragging = false;
+            let lastMouse = { x: 0, y: 0 };
+
+            function updateCam() {
+                const x = r * Math.sin(camAngle.phi) * Math.cos(camAngle.theta);
+                const y = r * Math.cos(camAngle.phi);
+                const z = r * Math.sin(camAngle.phi) * Math.sin(camAngle.theta);
+                
+                const pos = new THREE.Vector3(x, y, z);
+                const lookAt = new THREE.Vector3(0, 0, 0);
+                
+                const fwd = new THREE.Vector3().subVectors(lookAt, pos).normalize();
+                const up = new THREE.Vector3(0, 1, 0);
+                const right = new THREE.Vector3().crossVectors(fwd, up).normalize();
+                const realUp = new THREE.Vector3().crossVectors(right, fwd).normalize();
+                
+                material.uniforms.iCameraPos.value.copy(pos);
+                material.uniforms.iCameraDir.value.copy(fwd);
+                material.uniforms.iCameraUp.value.copy(realUp);
+                material.uniforms.iCameraRight.value.copy(right);
+            }
+
+            window.addEventListener('resize', () => {
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                material.uniforms.iResolution.value.set(window.innerWidth, window.innerHeight);
+            });
+            
+            const onMove = (x, y) => {
+                if(isDragging) {
+                    const dx = x - lastMouse.x;
+                    const dy = y - lastMouse.y;
+                    camAngle.theta -= dx * 0.005;
+                    camAngle.phi -= dy * 0.005;
+                    camAngle.phi = Math.max(0.01, Math.min(Math.PI - 0.01, camAngle.phi));
+                    lastMouse = {x, y};
+                }
+            };
+            
+            window.addEventListener('mousedown', e => { isDragging = true; lastMouse = {x: e.clientX, y: e.clientY}; });
+            window.addEventListener('mouseup', () => isDragging = false);
+            window.addEventListener('mousemove', e => onMove(e.clientX, e.clientY));
+            
+            window.addEventListener('touchstart', e => { isDragging = true; lastMouse = {x: e.touches[0].clientX, y: e.touches[0].clientY}; });
+            window.addEventListener('touchend', () => isDragging = false);
+            window.addEventListener('touchmove', e => onMove(e.touches[0].clientX, e.touches[0].clientY));
+
+            const start = Date.now();
+            let frames = 0;
+
+            function loop() {
+                requestAnimationFrame(loop);
+                const t = (Date.now() - start) * 0.001;
+                material.uniforms.iTime.value = t;
+                
+                if(!isDragging) {
+                    camAngle.theta += 0.002; // Faster idle rotation
+                }
+                
+                updateCam();
+                renderer.render(scene, camera);
+
+                if(frames === 0) {
+                    const loader = document.getElementById('loader');
+                    if(loader) loader.style.opacity = 0;
+                }
+                frames++;
+            }
+            loop();
+        }
+        init();
+    </script>
+</body>
+</html>

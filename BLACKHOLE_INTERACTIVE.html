@@ -1,0 +1,600 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Interactive Black Hole Simulation</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #000;
+            overflow: hidden;
+            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+        }
+        #canvas-container { width: 100vw; height: 100vh; }
+        
+        /* Cinematic UI Overlay */
+        #ui-container {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            width: 300px;
+            background: rgba(0, 10, 20, 0.85);
+            border: 1px solid rgba(255, 160, 100, 0.3);
+            backdrop-filter: blur(10px);
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 0 20px rgba(0,0,0,0.8);
+            color: #eee;
+            transition: opacity 0.3s;
+            max-height: 90vh;
+            overflow-y: auto;
+        }
+        
+        /* Scrollbar styling */
+        #ui-container::-webkit-scrollbar { width: 5px; }
+        #ui-container::-webkit-scrollbar-thumb { background: #ffaa55; border-radius: 3px; }
+        
+        h2 {
+            margin: 0 0 15px 0;
+            font-size: 14px;
+            text-transform: uppercase;
+            letter-spacing: 3px;
+            color: #ffaa55;
+            border-bottom: 1px solid rgba(255, 160, 100, 0.3);
+            padding-bottom: 8px;
+        }
+
+        .control-group {
+            margin-bottom: 15px;
+        }
+
+        label {
+            display: flex;
+            justify-content: space-between;
+            font-size: 11px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: #aaa;
+            margin-bottom: 5px;
+            cursor: help; /* Indicate interactiveness */
+        }
+
+        input[type="range"] {
+            width: 100%;
+            -webkit-appearance: none;
+            background: rgba(255,255,255,0.1);
+            height: 4px;
+            border-radius: 2px;
+            outline: none;
+        }
+
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 14px;
+            height: 14px;
+            background: #ffaa55;
+            border-radius: 50%;
+            cursor: pointer;
+            box-shadow: 0 0 10px #ffaa55;
+        }
+
+        .value-display {
+            color: #fff;
+            font-weight: bold;
+        }
+
+        #status {
+            position: absolute;
+            bottom: 30px;
+            left: 30px;
+            color: rgba(255, 180, 100, 0.6);
+            font-family: 'Courier New', Courier, monospace;
+            font-size: 12px;
+            pointer-events: none;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+        }
+
+        /* Tooltip Styles (Outside the UI box) */
+        #tooltip-box {
+            position: absolute;
+            top: 0;
+            right: 350px; /* Position to the left of the UI box */
+            width: 300px;
+            padding: 15px;
+            background: rgba(0, 10, 20, 0.95); /* Dark Theme Background */
+            color: #eee; /* Light Text */
+            border: 1px solid rgba(255, 160, 100, 0.6); /* Theme Border */
+            border-radius: 6px;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.8);
+            font-size: 13px;
+            line-height: 1.5;
+            text-transform: none;
+            letter-spacing: normal;
+            z-index: 1000;
+            pointer-events: none; /* Allows clicks to pass through */
+            opacity: 0;
+            visibility: hidden;
+            transition: opacity 0.2s, visibility 0.2s;
+            transform: translateY(-50%); /* For vertical centering */
+        }
+
+        #tooltip-box::after {
+            content: '';
+            position: absolute;
+            top: 50%;
+            right: -9px; /* Adjusted to align with border */
+            transform: translateY(-50%) rotate(45deg);
+            width: 18px;
+            height: 18px;
+            background: rgba(0, 10, 20, 0.95); /* Match Dark Background */
+            border-top: 1px solid rgba(255, 160, 100, 0.6); /* Match Theme Border */
+            border-right: 1px solid rgba(255, 160, 100, 0.6); /* Match Theme Border */
+            z-index: 1001; /* Sit on top of the box border to hide the seam */
+        }
+    </style>
+</head>
+<body>
+
+    <div id="canvas-container"></div>
+    <div id="tooltip-box"></div>
+
+    <div id="status">
+        Status: Simulation Active<br>
+        System: Seamless Volumetric + Jets<br>
+        Mode: Interactive Physics
+    </div>
+
+    <div id="ui-container">
+        <h2>Singularity Parameters</h2>
+        
+        <div class="control-group">
+            <label id="label-mass" data-definition="Adjusts the physical size of the event horizon. Controls the scale of the entire black hole system (disk size, speed, gravitational influence).">Mass (Event Horizon) <span id="val-mass" class="value-display">1.0</span></label>
+            <input type="range" id="mass" min="0.5" max="1.5" step="0.01" value="1.0">
+        </div>
+
+        <div class="control-group">
+            <label id="label-spin" data-definition="Simulates a rotating black hole (Kerr metric, 0=Non-rotating, 3.0=Max Spin). Higher spin moves the Innermost Stable Circular Orbit (ISCO) closer to the horizon, increasing rotation speed and efficiency.">Spin (Kerr Metric) <span id="val-spin" class="value-display">1.0</span></label>
+            <input type="range" id="spin" min="0.0" max="3.0" step="0.1" value="1.0">
+        </div>
+
+        <div class="control-group">
+            <label id="label-temp" data-definition="Multiplier for the gas temperature in the accretion disk (measured in Kelvin). Affects the color (Red/Cool to Blue/Hot) and overall brightness of the emitted light.">Accretion Temp (K) <span id="val-temp" class="value-display">1.0</span></label>
+            <input type="range" id="temp" min="0.1" max="2.0" step="0.1" value="1.0">
+        </div>
+        
+        <div class="control-group">
+            <label id="label-doppler" data-definition="Controls the relativistic effect where light from gas moving towards the observer is drastically brightened (blue-shifted), and gas moving away is dimmed (red-shifted).">Doppler Beaming <span id="val-doppler" class="value-display">1.0</span></label>
+            <input type="range" id="doppler" min="0.0" max="2.0" step="0.1" value="1.0">
+        </div>
+
+        <div class="control-group">
+            <label id="label-lensing" data-definition="Controls the curvature of spacetime. Adjusts how aggressively the gravity of the black hole bends background light rays around the event horizon.">Lensing Strength <span id="val-lensing" class="value-display">0.2</span></label>
+            <input type="range" id="lensing" min="0.0" max="0.5" step="0.01" value="0.2">
+        </div>
+        
+        <div class="control-group">
+            <label id="label-density" data-definition="Controls the amount of gas/matter visible in the accretion disk. Higher density leads to more pronounced volume, streaks, and opacity.">Disk Density <span id="val-density" class="value-display">1.0</span></label>
+            <input type="range" id="density" min="0.1" max="2.0" step="0.1" value="1.0">
+        </div>
+
+        <h2>Quantum & Relativistic</h2>
+
+        <div class="control-group">
+            <label id="label-hawking" data-definition="Simulates the theoretical quantum radiation emitted from the event horizon. Intensity is often inversely proportional to mass (stronger for smaller black holes).">Hawking Radiation <span id="val-hawking" class="value-display">0.0</span></label>
+            <input type="range" id="hawking" min="0.0" max="2.0" step="0.1" value="0.0">
+        </div>
+
+        <div class="control-group">
+            <label id="label-jets" data-definition="High-energy plasma beams ejected from the poles, powered by magnetic fields interacting with the spinning black hole. Common in active supermassive black holes (Quasars).">Relativistic Jets <span id="val-jets" class="value-display">0.0</span></label>
+            <input type="range" id="jets" min="0.0" max="2.0" step="0.1" value="0.0">
+        </div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+    <script>
+        const vertexShader = `
+            varying vec2 vUv;
+            void main() {
+                vUv = uv;
+                gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }
+        `;
+
+        const fragmentShader = `
+            precision highp float;
+
+            uniform float iTime;
+            uniform vec2 iResolution;
+            uniform vec3 iCameraPos;
+            uniform vec3 iCameraDir;
+            uniform vec3 iCameraUp;
+            uniform vec3 iCameraRight;
+
+            // --- DYNAMIC PARAMETERS ---
+            uniform float uMass;
+            uniform float uSpin;
+            uniform float uTempMult;
+            uniform float uDopplerStr;
+            uniform float uLensingStr;
+            uniform float uDensityMult;
+            uniform float uHawking;
+            uniform float uJetStr;
+
+            varying vec2 vUv;
+
+            // --- UTILS ---
+            float hash(float n) { return fract(sin(n) * 43758.5453123); }
+            
+            float noise(vec3 x) {
+                vec3 p = floor(x);
+                vec3 f = fract(x);
+                f = f * f * (3.0 - 2.0 * f);
+                float n = p.x + p.y * 57.0 + 113.0 * p.z;
+                return mix(mix(mix(hash(n + 0.0), hash(n + 1.0), f.x),
+                               mix(hash(n + 57.0), hash(n + 58.0), f.x), f.y),
+                           mix(mix(hash(n + 113.0), hash(n + 114.0), f.x),
+                               mix(hash(n + 170.0), hash(n + 171.0), f.x), f.y), f.z);
+            }
+
+            float fbm(vec3 p) {
+                float f = 0.0;
+                f += 0.500 * noise(p); p *= 2.02;
+                f += 0.250 * noise(p); p *= 2.03;
+                f += 0.125 * noise(p); 
+                return f;
+            }
+            
+            mat2 rot2D(float angle) {
+                float s = sin(angle);
+                float c = cos(angle);
+                return mat2(c, -s, s, c);
+            }
+
+            vec3 blackbody(float Temp) {
+                vec3 col = vec3(255.0);
+                col.x = 56100000. * pow(Temp,(-3. / 2.)) + 148.;
+                col.y = 100.04 * log(Temp) - 623.6;
+                col.z = 194.18 * log(Temp) - 1448.6;
+                col = clamp(col, 0.0, 255.0)/255.0;
+                if (Temp < 1000.0) col *= Temp/1000.0;
+                return col;
+            }
+
+            void main() {
+                vec2 uv = vUv * 2.0 - 1.0;
+                uv.x *= iResolution.x / iResolution.y;
+
+                vec3 ro = iCameraPos;
+                vec3 rd = normalize(uv.x * iCameraRight + uv.y * iCameraUp + 1.8 * iCameraDir);
+
+                vec3 col = vec3(0.0);
+                vec3 p = ro;
+                vec3 dir = rd;
+                
+                float accumDensity = 0.0;
+                vec3 accumColor = vec3(0.0);
+                
+                // Derived Parameters
+                float bhRadius = uMass;
+                float diskInner = bhRadius * (2.6 - uSpin * 0.5); 
+                diskInner = max(bhRadius + 0.1, diskInner); 
+                
+                float diskOuter = 8.0 * uMass;
+                float diskHeight = 0.08 * uMass;
+
+                // Use fewer steps for performance, but use adaptive step size
+                const int MAX_STEPS = 95; 
+                float stepSize = 0.1;
+                float t = 0.0;
+
+                for(int i=0; i<MAX_STEPS; i++) {
+                    float r = length(p);
+                    
+                    // Dynamic Lensing
+                    float gravity = uLensingStr / (r * r + 0.1);
+                    vec3 toCenter = normalize(-p);
+                    dir = normalize(dir + toCenter * gravity * stepSize);
+                    
+                    // --- EVENT HORIZON & HAWKING RADIATION ---
+                    // Check distance to horizon
+                    float distToHorizon = r - bhRadius;
+                    
+                    if(distToHorizon < 0.0) {
+                        // We hit the black hole
+                        accumDensity = 1.0;
+                        break;
+                    }
+                    
+                    // Hawking Radiation logic: A shell very close to the horizon
+                    // Simulates quantum fluctuations / evaporation
+                    if(uHawking > 0.01 && distToHorizon < 0.15) {
+                         // Higher frequency flicker
+                         float quantum = hash(dot(p, vec3(12.1, 45.5, 98.3)) + iTime * 10.0);
+                         float fade = smoothstep(0.15, 0.0, distToHorizon); // Stronger closer to surface
+                         
+                         // Violet/Blue glow (High energy)
+                         vec3 radColor = vec3(0.3, 0.1, 0.9) * 2.0;
+                         // Inverse mass relationship: Smaller holes radiate more
+                         float intensity = uHawking * quantum * fade * (1.5 / uMass); 
+                         
+                         accumColor += radColor * intensity * 0.3 * (1.0 - accumDensity);
+                         accumDensity += intensity * 0.1;
+                    }
+
+                    // --- RELATIVISTIC JETS ---
+                    // Vertical beams along Y axis
+                    if(uJetStr > 0.01) {
+                         float distToAxis = length(p.xz);
+                         // Narrow cone
+                         if(distToAxis < 1.5 * uMass) {
+                             // Flowing noise up/down
+                             float flow = iTime * 8.0;
+                             vec3 jetPos = vec3(p.x * 4.0, p.y * 0.5 - flow * sign(p.y), p.z * 4.0);
+                             float jetNoise = fbm(jetPos);
+                             
+                             // Constrict beam
+                             float beam = smoothstep(1.5 * uMass, 0.0, distToAxis);
+                             // Fade out away from center
+                             float verticalFade = 1.0 / (abs(p.y) + 0.1); 
+                             
+                             // Jet Color: Bluish-White synchrotron radiation
+                             vec3 jetCol = vec3(0.6, 0.8, 1.0) * 2.0; 
+                             
+                             float jetDens = jetNoise * beam * verticalFade * uJetStr * 0.05;
+                             
+                             // Mask jet near the disk plane so it looks like it ejects FROM the center
+                             float diskMask = smoothstep(0.0, 1.0, abs(p.y)); 
+                             jetDens *= diskMask;
+
+                             accumColor += jetCol * jetDens * (1.0 - accumDensity);
+                             accumDensity += jetDens * 0.5;
+                         }
+                    }
+
+                    // --- ACCRETION DISK ---
+                    float distToPlane = abs(p.y);
+                    
+                    if(distToPlane < diskHeight * 1.5 && r > diskInner && r < diskOuter) {
+                        
+                        float baseSpeed = 8.0 + (uSpin * 4.0);
+                        float speed = baseSpeed / sqrt(r); 
+                        float rotAngle = iTime * speed * 0.4; 
+                        
+                        vec2 rotatedXZ = rot2D(rotAngle) * p.xz;
+                        vec3 noisePos = vec3(rotatedXZ.x * 2.0, rotatedXZ.y * 2.0, p.y * 12.0 / uMass);
+                        
+                        float spiral = length(p.xz) - iTime * 2.0;
+                        noisePos.xy += spiral;
+
+                        float gas = fbm(noisePos);
+                        gas = smoothstep(0.35, 0.8, gas); 
+                        
+                        float structure = smoothstep(diskInner, diskInner+0.4, r) * smoothstep(diskOuter, diskOuter-1.5, r);
+                        float gap = 1.0 - smoothstep(3.5 * uMass, 3.8 * uMass, r) * smoothstep(4.2 * uMass, 3.8 * uMass, r) * 0.9;
+                        float vert = smoothstep(diskHeight, 0.0, distToPlane);
+                        
+                        float density = gas * structure * gap * vert;
+                        
+                        if(density > 0.01) {
+                            vec3 vel = normalize(vec3(-p.z, 0.0, p.x));
+                            float doppler = dot(vel, dir);
+                            
+                            float beamPower = 3.5 * uDopplerStr;
+                            float beaming = pow(1.0 + doppler * 0.55, beamPower); 
+                            if (uDopplerStr < 0.1) beaming = 1.0; 
+
+                            float tRatio = (r - diskInner)/(diskOuter - diskInner);
+                            float temp = mix(7000.0, 1200.0, tRatio);
+                            temp *= uTempMult; 
+                            temp *= (1.0 + doppler * 0.2 * uDopplerStr);
+                            
+                            vec3 emit = blackbody(temp);
+                            emit *= vec3(1.2, 0.9, 0.6); 
+                            
+                            float alpha = density * 0.4 * stepSize * uDensityMult; 
+                            accumColor += emit * beaming * alpha * (1.0 - accumDensity);
+                            accumDensity += alpha;
+                        }
+                    }
+                    
+                    if(accumDensity >= 0.99) break;
+
+                    // Adaptive Steps
+                    float dHole = r - bhRadius;
+                    float dPlane = max(0.0, distToPlane - diskHeight);
+                    float minD = min(dHole, dPlane);
+                    stepSize = max(0.05 * uMass, minD * 0.4); 
+                    
+                    p += dir * stepSize;
+                    t += stepSize;
+                    
+                    if(t > 25.0 * uMass) break; 
+                }
+                
+                // Background Stars
+                if(accumDensity < 1.0) {
+                    vec3 starDir = dir; 
+                    float stars = pow(hash(dot(starDir, vec3(12.9898,78.233, 45.543))), 3500.0) * 30.0;
+                    stars = clamp(stars, 0.0, 1.0); 
+                    accumColor += vec3(stars) * (1.0 - accumDensity);
+                }
+                
+                // Tone Mapping & Glow
+                vec3 finalCol = accumColor;
+                finalCol = finalCol / (finalCol + vec3(1.0)); 
+                finalCol = pow(finalCol, vec3(1.0/2.2));
+                
+                float brightness = dot(finalCol, vec3(0.33));
+                finalCol += vec3(1.0, 0.6, 0.2) * brightness * 0.25;
+
+                // Add subtle blue bloom for jets/hawking
+                float blueEnergy = finalCol.b * 0.5;
+                finalCol += vec3(0.1, 0.2, 0.8) * blueEnergy * 0.3;
+
+                float grain = hash(vUv.x * iTime + vUv.y * 50.0) * 0.03;
+                finalCol += vec3(grain);
+
+                gl_FragColor = vec4(finalCol, 1.0);
+            }
+        `;
+
+        function init() {
+            const container = document.getElementById('canvas-container');
+            const scene = new THREE.Scene();
+            const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+            
+            const renderer = new THREE.WebGLRenderer({ 
+                antialias: false,
+                powerPreference: "high-performance"
+            });
+            
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5)); 
+            container.appendChild(renderer.domElement);
+
+            const material = new THREE.ShaderMaterial({
+                uniforms: {
+                    iTime: { value: 0 },
+                    iResolution: { value: new THREE.Vector2(window.innerWidth, window.innerHeight) },
+                    iCameraPos: { value: new THREE.Vector3() },
+                    iCameraDir: { value: new THREE.Vector3() },
+                    iCameraUp: { value: new THREE.Vector3() },
+                    iCameraRight: { value: new THREE.Vector3() },
+                    // Parameters
+                    uMass: { value: 1.0 },
+                    uSpin: { value: 1.0 },
+                    uTempMult: { value: 1.0 },
+                    uDopplerStr: { value: 1.0 },
+                    uLensingStr: { value: 0.2 },
+                    uDensityMult: { value: 1.0 },
+                    uHawking: { value: 0.0 },
+                    uJetStr: { value: 0.0 }
+                },
+                vertexShader: vertexShader,
+                fragmentShader: fragmentShader
+            });
+
+            scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material));
+
+            // Camera State
+            let camAngle = { theta: 2.5, phi: 1.4 }; 
+            let r = 12.0;
+            let isDragging = false;
+            let lastMouse = { x: 0, y: 0 };
+
+            // UI LISTENERS
+            function bindInput(id, uniform, displayId) {
+                const el = document.getElementById(id);
+                const display = document.getElementById(displayId);
+                el.addEventListener('input', (e) => {
+                    const val = parseFloat(e.target.value);
+                    material.uniforms[uniform].value = val;
+                    display.innerText = val.toFixed(2);
+                });
+            }
+
+            bindInput('mass', 'uMass', 'val-mass');
+            bindInput('spin', 'uSpin', 'val-spin');
+            bindInput('temp', 'uTempMult', 'val-temp');
+            bindInput('doppler', 'uDopplerStr', 'val-doppler');
+            bindInput('lensing', 'uLensingStr', 'val-lensing');
+            bindInput('density', 'uDensityMult', 'val-density');
+            bindInput('hawking', 'uHawking', 'val-hawking');
+            bindInput('jets', 'uJetStr', 'val-jets');
+
+            function updateCam() {
+                const x = r * Math.sin(camAngle.phi) * Math.cos(camAngle.theta);
+                const y = r * Math.cos(camAngle.phi);
+                const z = r * Math.sin(camAngle.phi) * Math.sin(camAngle.theta);
+                
+                const pos = new THREE.Vector3(x, y, z);
+                const lookAt = new THREE.Vector3(0, 0, 0);
+                
+                const fwd = new THREE.Vector3().subVectors(lookAt, pos).normalize();
+                const up = new THREE.Vector3(0, 1, 0);
+                const right = new THREE.Vector3().crossVectors(fwd, up).normalize();
+                const realUp = new THREE.Vector3().crossVectors(right, fwd).normalize();
+                
+                material.uniforms.iCameraPos.value.copy(pos);
+                material.uniforms.iCameraDir.value.copy(fwd);
+                material.uniforms.iCameraUp.value.copy(realUp);
+                material.uniforms.iCameraRight.value.copy(right);
+            }
+
+            window.addEventListener('resize', () => {
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                material.uniforms.iResolution.value.set(window.innerWidth, window.innerHeight);
+            });
+            
+            const onMove = (x, y) => {
+                if(isDragging) {
+                    const dx = x - lastMouse.x;
+                    const dy = y - lastMouse.y;
+                    camAngle.theta -= dx * 0.005;
+                    camAngle.phi -= dy * 0.005;
+                    camAngle.phi = Math.max(0.01, Math.min(Math.PI - 0.01, camAngle.phi));
+                    lastMouse = {x, y};
+                }
+            };
+            
+            window.addEventListener('mousedown', e => { isDragging = true; lastMouse = {x: e.clientX, y: e.clientY}; });
+            window.addEventListener('mouseup', () => isDragging = false);
+            window.addEventListener('mousemove', e => onMove(e.clientX, e.clientY));
+            
+            window.addEventListener('touchstart', e => { isDragging = true; lastMouse = {x: e.touches[0].clientX, y: e.touches[0].clientY}; });
+            window.addEventListener('touchend', () => isDragging = false);
+            window.addEventListener('touchmove', e => onMove(e.touches[0].clientX, e.touches[0].clientY));
+
+            const start = Date.now();
+
+            function loop() {
+                requestAnimationFrame(loop);
+                const t = (Date.now() - start) * 0.001;
+                material.uniforms.iTime.value = t;
+                
+                if(!isDragging) {
+                    camAngle.theta += 0.002;
+                }
+                
+                updateCam();
+                renderer.render(scene, camera);
+            }
+            loop();
+
+            // --- TOOLTIP LOGIC ---
+            const tooltipBox = document.getElementById('tooltip-box');
+            const labels = document.querySelectorAll('.control-group label');
+
+            labels.forEach(label => {
+                label.addEventListener('mouseenter', function() {
+                    const definition = this.getAttribute('data-definition');
+                    if (!definition) return;
+                    
+                    const rect = this.getBoundingClientRect();
+                    
+                    tooltipBox.innerHTML = definition;
+                    
+                    // Position the tooltip based on the label's vertical center
+                    // Position is relative to the viewport
+                    tooltipBox.style.top = `${rect.top + rect.height / 2}px`;
+                    tooltipBox.style.opacity = '1';
+                    tooltipBox.style.visibility = 'visible';
+                });
+
+                label.addEventListener('mouseleave', function() {
+                    // Slight delay to ensure smooth transition
+                    setTimeout(() => {
+                        tooltipBox.style.opacity = '0';
+                        tooltipBox.style.visibility = 'hidden';
+                    }, 100);
+                });
+            });
+        }
+        init();
+    </script>
+</body>
+</html>
